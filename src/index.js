@@ -1630,6 +1630,7 @@ let recordedChunks = [];
 let recordRafId = null;
 let recordStreamDest = null;
 let isRecording = false;
+let isConverting = false;
 const recordCanvas = document.createElement("canvas");
 const recordCtx = recordCanvas.getContext("2d");
 
@@ -1805,7 +1806,7 @@ async function convertToAacForX(inputBlob) {
 }
 
 async function startRecording() {
-  if (isRecording) return false;
+  if (isRecording || isConverting) return false;
   if (audioContext.state === "suspended") await audioContext.resume();
   const formatEl = document.getElementById("recordFormat");
   const aacForX = document.getElementById("recordAacForX")?.checked;
@@ -1842,26 +1843,40 @@ async function startRecording() {
     if (e.data.size > 0) recordedChunks.push(e.data);
   };
   mediaRecorder.onstop = async () => {
-    const actualMime = mediaRecorder?.mimeType || mimeType;
-    let ext = actualMime.startsWith("video/mp4") ? "mp4" : "webm";
-    let blob = new Blob(recordedChunks, { type: actualMime });
-    if (aacForX) {
-      try {
-        const btn = document.getElementById("recordBtn");
-        if (btn) btn.textContent = t("recordConverting");
-        blob = await convertToAacForX(blob);
-        ext = "mp4";
-      } catch (err) {
-        console.error("AAC conversion failed, downloading original:", err);
-        alert(
-          t("alertAacFailed").replace("{error}", err?.message || String(err)),
-        );
+    const btn = document.getElementById("recordBtn");
+    try {
+      const actualMime = mediaRecorder?.mimeType || mimeType;
+      let ext = actualMime.startsWith("video/mp4") ? "mp4" : "webm";
+      let blob = new Blob(recordedChunks, { type: actualMime });
+      if (aacForX) {
+        isConverting = true;
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = t("recordConverting");
+        }
+        try {
+          blob = await convertToAacForX(blob);
+          ext = "mp4";
+        } catch (err) {
+          console.error("AAC conversion failed, downloading original:", err);
+          alert(
+            t("alertAacFailed").replace("{error}", err?.message || String(err)),
+          );
+        }
+      }
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `pianoroll-trainer-${Date.now()}.${ext}`;
+      a.click();
+    } finally {
+      // stopRecording() already reset the label once, but the converting
+      // label above overwrites it; always return to the idle state here.
+      isConverting = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = t("recordStart");
       }
     }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `pianoroll-trainer-${Date.now()}.${ext}`;
-    a.click();
   };
   mediaRecorder.start(250);
   isRecording = true;
