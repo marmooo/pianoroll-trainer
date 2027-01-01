@@ -451,16 +451,12 @@ function toInfoQuery(row) {
  */
 async function loadMIDIFromQuery() {
   const query = new URLSearchParams(location.search);
-  // Demo (?demo) without a song: Für Elise by default.
-  const demo = query.get("demo") !== null;
-  const collectionId = query.get("c") ?? (demo ? "piano-midi.de" : null);
-  const index = Number.parseInt(query.get("i") ?? (demo ? "40" : ""), 10);
+  const collectionId = query.get("c");
+  const index = Number.parseInt(query.get("i") ?? "", 10);
   if (!collectionId || !Number.isInteger(index) || index < 0) return;
 
   try {
-    const dbBase = query.get("db") === "c" || (demo && !query.get("c"))
-      ? MIDI_DB_CLASSICAL
-      : MIDI_DB_MODERN;
+    const dbBase = query.get("db") === "c" ? MIDI_DB_CLASSICAL : MIDI_DB_MODERN;
     const lang = ["ja", "en"].includes(htmlLang) ? htmlLang : "en";
     const listUrl = `${dbBase}/json/${
       encodeURIComponent(collectionId)
@@ -1937,41 +1933,8 @@ document.getElementById("autoPlayBtn").addEventListener("click", () => {
   else startAutoPlay();
 });
 
-// Demo preset: dark mode + Matrix Code background + Für Elise, song audible.
-async function applyDemoPreset() {
-  document.documentElement.setAttribute("data-bs-theme", "dark");
-  localStorage.setItem("darkMode", "dark");
-  const preset = document.getElementById("backgroundPreset");
-  if (preset) {
-    preset.value = "data/movie-matrix-code.webm";
-    preset.dispatchEvent(new Event("change"));
-  }
-  viz.backgroundVideoEl.style.objectFit = "cover";
-  // X-ready recording: MP4 + AAC audio (same as piano-visualizer).
-  const formatEl = document.getElementById("recordFormat");
-  if (formatEl && !formatEl.querySelector('option[value="mp4"]').disabled) {
-    formatEl.value = "mp4";
-    formatEl.dispatchEvent(new Event("change"));
-    const aacCheck = document.getElementById("recordAacForX");
-    if (aacCheck) aacCheck.checked = true;
-  }
-  if (isSongMuted()) muteOnButton.click();
-  applySongSound();
-  if (scoreNotes.length === 0) {
-    // No song yet: load the default (Für Elise) via the query loader.
-    const url = new URL(location.href);
-    url.searchParams.set("demo", "preset");
-    history.replaceState(null, "", url);
-    await loadMIDIFromQuery();
-  }
-}
-document.getElementById("demoPresetBtn").addEventListener(
-  "click",
-  applyDemoPreset,
-);
-
-// ?demo shows the auto-play UI. Recording is manual: apply the preset,
-// start auto-play, then start/stop recording by hand. Any value works
+// ?demo shows the auto-play UI. Song, background and recording are set
+// up manually. Any value works
 // (?demo=record is treated the same as ?demo).
 if (new URLSearchParams(location.search).get("demo") !== null) {
   document.getElementById("autoPlayPanel").classList.remove("d-none");

@@ -1,6 +1,6 @@
 {
-  "name": "@marmooo/piano-visualizer",
-  "short_name": "@marmooo/piano-visualizer",
+  "name": "Pianoroll Trainer",
+  "short_name": "Pianoroll Trainer",
   "icons": [
     {
       "src": "/piano-visualizer/favicon/web-app-manifest-192x192.png",
