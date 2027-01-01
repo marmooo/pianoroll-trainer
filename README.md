@@ -1,6 +1,6 @@
 # pianoroll-trainer
 
-Practice with falling notes. You can score with any of the **Screen keyboard**,
+Practice instruments with falling notes. You can score with any of the **Screen keyboard**,
 **Microphone**, **MIDI keyboard**, **WebMidiLink**, or **Web MIDI** inputs.
 
 ## Screenshots
