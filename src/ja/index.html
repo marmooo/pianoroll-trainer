@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head prefix="og: http://ogp.me/ns#">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="落ちてくるノーツに合わせて弾いて練習するアプリ。マイク・MIDIキーボード・画面の鍵盤で得点できます。">
+    <title>@marmooo/pianoroll-trainer</title>
+    <meta property="og:title" content="@marmooo/pianoroll-trainer">
+    <meta property="og:site_name" content="@marmooo/pianoroll-trainer">
+    <meta property="og:description" content="落ちてくるノーツに合わせて弾いて練習するアプリ。">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://marmooo.github.io/pianoroll-trainer/">
+    <meta name="twitter:card" content="summary">
+    <link rel="alternate" hreflang="x-default" href="https://marmooo.github.io/pianoroll-trainer/">
+    <link rel="alternate" hreflang="ja" href="https://marmooo.github.io/pianoroll-trainer/ja/">
+    <link rel="alternate" hreflang="en" href="https://marmooo.github.io/pianoroll-trainer/en/">
+    <script>
+      (function() {
+        const saved = localStorage.getItem("darkMode");
+        const prefersDark = globalThis.matchMedia("(prefers-color-scheme: dark)").matches;
+        const theme = saved || (prefersDark ? "dark" : "light");
+        document.documentElement.setAttribute("data-bs-theme", theme);
+      })();
+    </script>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" crossorigin="anonymous">
+    <style>
+      #canvasContainer { width:100%; height:calc(100vh - 210px); position:relative; }
+      /* the canvases, background layers and the settings panel are styled by visualizer-ui.js */
+      #midi-player { height:34px; }
+      #keyInput { position:absolute; inset:0; z-index:1; touch-action:none; }
+      /* the score: a big opaque number in the middle of the field (black, white in dark mode; the player can pick a color), clicks pass through */
+      #score { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); z-index:1; pointer-events:none; font-size:clamp(4rem,14vw,10rem); font-weight:700; line-height:1; font-variant-numeric:tabular-nums; color:#000; }
+      html[data-bs-theme="dark"] #score { color:#fff; }
+      /* iOS Safari needs the -webkit- prefixes: no text selection / callout / tap flash on the keyboard */
+      #canvasContainer { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; -webkit-tap-highlight-color:transparent; }
+      #controls input, #controls textarea { -webkit-user-select:text; user-select:text; }
+      #selectPanel.drag-active {
+        border-color: var(--bs-warning) !important;
+        background: color-mix(in srgb, var(--bs-warning) 8%, var(--bs-body-bg));
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--bs-warning) 18%, transparent);
+      }
+      #selectPanel.drag-active::after {
+        content: "ここにファイルをドロップ。";
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: inherit;
+        background: color-mix(in srgb, var(--bs-body-bg) 75%, transparent);
+        color: var(--bs-warning-text-emphasis);
+        font-weight: 600;
+        pointer-events: none;
+      }
+
+      .table-columns {
+        position: relative;
+      }
+      .table-columns summary {
+        cursor: pointer;
+        user-select: none;
+        list-style: none;
+        padding: 0.375rem 0.75rem;
+        border: 1px solid var(--bs-border-color);
+        border-radius: var(--bs-border-radius);
+        background: var(--bs-body-bg);
+      }
+      .table-columns summary::-webkit-details-marker {
+        display: none;
+      }
+      .table-columns summary::after {
+        content: " ▼";
+        font-size: 0.75em;
+      }
+      .table-columns[open]
+        summary::after {
+        content: " ▲";
+      }
+      .table-columns ul {
+        position: absolute;
+        top: calc(100% + 4px);
+        right: 0;
+        min-width: 180px;
+        margin: 0;
+        padding: 8px;
+        list-style: none;
+        border: 1px solid var(--bs-border-color);
+        border-radius: var(--bs-border-radius);
+        background: var(--bs-body-bg);
+        box-shadow: 0 4px 12px rgb(0 0 0 / 0.1);
+        z-index: 1000;
+      }
+      .table-columns li + li {
+        margin-top: 6px;
+      }
+      .table-columns-label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+      }
+
+      /* icons from icons.svg */
+      /* input mode cards: the whole card is the radio button (the radio itself is hidden) */
+      .input-mode-card label { cursor: pointer; }
+      .input-mode-card:has(input:focus-visible) { outline: 2px solid var(--bs-primary); outline-offset: 2px; }
+      .input-mode-card fieldset:disabled { pointer-events: none; }
+      .bi { width: 1em; height: 1em; fill: currentColor; vertical-align: -0.125em; }
+      html[data-bs-theme="dark"] .favicon { filter: invert(1) hue-rotate(180deg); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <nav class="navbar navbar-expand">
+        <div class="container flex-wrap">
+          <a class="navbar-brand" href="/pianoroll-trainer/ja/">
+            <img class="favicon" alt="" src="/pianoroll-trainer/favicon/favicon.svg" width="32" height="32">
+            @marmooo/pianoroll-trainer
+          </a>
+          <div class="navbar-nav">
+            <select title="language" id="lang" class="form-select form-select-sm">
+              <option value="ja" selected>日本語</option>
+              <option value="en">English</option>
+            </select>
+            <button title="ダークモード切替" id="toggleDarkMode" class="fs-4 btn p-0 ms-1" type="button">🌓</button>
+          </div>
+        </div>
+      </nav>
+    </header>
+    <main class="container">
+      <noscript>
+        <div class="alert alert-warning">JavaScript を有効にしてください。</div>
+      </noscript>
+      <div id="selectPanel" class="card border-secondary-subtle mt-3 mx-auto">
+        <div class="card-body py-3 px-3 d-flex flex-wrap gap-2 align-items-center justify-content-center">
+          <button id="selectFile" class="btn btn-primary rounded-pill">ファイルを選択</button>
+          <input id="inputFile" type="file" accept=".mid,.midi,.sf2,.sf3,audio/*" hidden="">
+          <button id="openLibrary" class="btn btn-outline-info rounded-pill" data-bs-toggle="modal" data-bs-target="#screenLibrary">🎼 MIDIライブラリ</button>
+          <button id="openSoundFontLibrary" class="btn btn-outline-success rounded-pill" data-bs-toggle="modal" data-bs-target="#soundFontLibraryModal">🎺 SoundFont</button>
+          <div id="midiInfo" class="text-center small" hidden>
+            <div id="title" class="fw-semibold text-break"></div>
+            <div id="meta" class="text-body-secondary"></div>
+          </div>
+        </div>
+      </div>
+      <div class="text-center mt-2"><span id="linkBadge" class="badge text-bg-secondary" hidden></span></div>
+      <div id="midi-player"></div>
+      <div id="canvasContainer">
+        <div id="keyInput"></div>
+        <div id="score">0</div>
+        <nav id="controls" class="position-absolute p-3 rounded-3 shadow bg-body-tertiary">
+          <details>
+            <summary>設定</summary>
+            <button type="button" id="openGameSettings" class="btn btn-outline-secondary w-100 my-2">
+              <svg class="bi me-1" aria-hidden="true"><use href="/pianoroll-trainer/icons.svg#controller"></use></svg>ゲーム設定
+            </button>
+                        <div id="visualizerSettings"></div>
+            <details>
+              <summary>録画</summary>
+              <button id="recordBtn" type="button" class="btn btn-sm btn-danger my-2 w-100">⏺ 開始</button>
+              <label class="d-block">形式:
+                <select class="form-select form-select-sm" id="recordFormat">
+                  <option value="webm">WebM</option>
+                  <option value="mp4" hidden disabled>MP4</option>
+                </select>
+              </label>
+              <label class="form-check d-none" id="recordAacForXLabel">
+                <input class="form-check-input" type="checkbox" id="recordAacForX">
+                AAC 音声 (X 向け)
+              </label>
+              <label class="d-block">FPS:
+                <select class="form-select form-select-sm" id="recordFps">
+                  <option value="15">15</option>
+                  <option value="24">24</option>
+                  <option value="30" selected>30</option>
+                  <option value="60">60</option>
+                </select>
+              </label>
+              <label class="d-block">画質:
+                <select class="form-select form-select-sm" id="recordQuality">
+                  <option value="2000000">低 (2 Mbps)</option>
+                  <option value="5000000">中 (5 Mbps)</option>
+                  <option value="8000000" selected>高 (8 Mbps)</option>
+                  <option value="15000000">最高 (15 Mbps)</option>
+                </select>
+              </label>
+              <label class="d-block">解像度:
+                <select class="form-select form-select-sm" id="recordResolution">
+                  <option value="1" selected>画面と同じ (1×)</option>
+                  <option value="1.5">1.5×</option>
+                  <option value="2">2× (Retina)</option>
+                  <option value="720">高さ 720p</option>
+                  <option value="1080">高さ 1080p</option>
+                </select>
+              </label>
+            </details>
+            <!-- Auto-play (demo) UI: add class "d-none" to #autoPlayPanel to hide it.
+                 It is hidden by default and shown with ?demo in the URL. -->
+            <div id="autoPlayPanel" class="d-none">
+              <details open>
+                <summary>自動演奏</summary>
+                <button id="autoPlayBtn" type="button" class="btn btn-sm btn-outline-primary my-2 w-100">▶ 自動演奏</button>
+                <button id="demoPresetBtn" type="button" class="btn btn-sm btn-outline-secondary mb-2 w-100">デモ用プリセット (エリーゼのために / Matrix Code / ダーク)</button>
+              </details>
+            </div>
+          </details>
+        </nav>
+      </div>
+    </main>
+    <footer class="pt-5 alert text-center">
+      <div class="d-flex justify-content-center text-start flex-wrap">
+        <div class="table-responsive text-nowrap">
+          <h6>楽譜アプリ</h6>
+          <table class="table table-sm table-striped w-auto">
+            <tbody>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/free-scores/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/free-scores/ja/">Free Scores</a>
+                </td>
+                <td>楽譜のコレクション。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/alphatab-player/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/alphatab-player/ja/">alphaTab Player</a>
+                </td>
+                <td>alphaTab で楽譜を再生。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/osmd-player/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/osmd-player/ja/">OSMD Player</a>
+                </td>
+                <td>OSMD で楽譜を再生。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/verovio-player/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/verovio-player/ja/">Verovio Player</a>
+                </td>
+                <td>Verovio で楽譜を再生。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/alphatab-trainer/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/alphatab-trainer/ja/">alphaTab Trainer</a>
+                </td>
+                <td>alphaTab で楽譜を練習。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/osmd-trainer/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/osmd-trainer/ja/">OSMD Trainer</a>
+                </td>
+                <td>OSMD で楽譜を練習。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/verovio-trainer/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/verovio-trainer/ja/">Verovio Trainer</a>
+                </td>
+                <td>Verovio で楽譜を練習。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-responsive text-nowrap">
+          <h6>MIDI アプリ</h6>
+          <table class="table table-sm table-striped w-auto">
+            <tbody>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/free-midi/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/free-midi/ja/">Free MIDI</a>
+                </td>
+                <td>MIDI のコレクション。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/piano-visualizer/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/piano-visualizer/ja/">Piano Visualizer</a>
+                </td>
+                <td>美しいピアノビジュアライザー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/pianoroll-trainer/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/pianoroll-trainer/ja/">Pianoroll Trainer</a>
+                </td>
+                <td>ピアノロールで楽器を練習。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/humidy/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/humidy/">Humidy</a>
+                </td>
+                <td>GM2 対応の MIDI ミキサー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/timidy/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/timidy/">Timidy</a>
+                </td>
+                <td>Timidity++ 風の MIDI プレイヤー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/midi2audio/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/midi2audio/">midi2audio</a>
+                </td>
+                <td>MIDI を音声に変換。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/midi2abc/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/midi2abc/">midi2abc</a>
+                </td>
+                <td>MIDI を ABC 楽譜に変換。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="table-responsive text-nowrap">
+          <h6>MPE MIDI コントローラー / 楽器アプリ</h6>
+          <table class="table table-sm table-striped w-auto">
+            <tbody>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/doremi-piano/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/doremi-piano/">Doremi Piano</a>
+                </td>
+                <td>ピアノ型コントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/4x4pad/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/4x4pad/ja/">4x4pad</a>
+                </td>
+                <td>4×4 グリッドコントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/celltone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/celltone/ja/">Celltone</a>
+                </td>
+                <td>Janko 配列のグリッドコントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/isotone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/isotone/ja/">Isotone</a>
+                </td>
+                <td>和音に適したグリッドコントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/hexatone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/hexatone/ja/">Hexatone</a>
+                </td>
+                <td>Wicki-Hayden 配列の六角形コントローラー。</td>
+              </tr>
+              <tr>
+                <td>
+                  <img class="favicon" alt="" src="https://marmooo.github.io/glisstone/favicon/favicon.svg" width="16" height="16" loading="lazy">
+                  <a href="https://marmooo.github.io/glisstone/ja/">Glisstone</a>
+                </td>
+                <td>グリッサンドに適した六角形コントローラー。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="pt-3">
+        <a class="px-1" href="/">Home</a>
+        <a class="px-1" href="/terms/">Terms</a>
+        <a class="px-1" href="https://github.com/marmooo/pianoroll-trainer">Contact</a>
+      </div>
+      <div class="text-muted">&copy; <a href="https://github.com/marmooo">marmooo</a></div>
+    </footer>
+    <!-- MIDI library (Bootstrap modal) -->
+    <div class="modal" id="screenLibrary" tabindex="-1" aria-labelledby="screenLibraryLabel" aria-hidden="true">
+      <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold text-warning-emphasis" id="screenLibraryLabel">🎼 MIDIライブラリ</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+          </div>
+          <div class="modal-body">
+            <div id="libraryCollections" class="d-flex flex-wrap gap-1 mb-2 d-none"></div>
+            <div id="libraryInstruments" class="d-flex flex-wrap gap-1 mb-2 d-none"></div>
+            <div class="d-flex justify-content-between">
+              <div class="d-flex flex-wrap align-items-center gap-2 mb-2" id="libraryCategoryToggle">
+                <div class="btn-group" role="group" aria-label="MIDIのカテゴリ">
+                  <input type="radio" class="btn-check" name="midiLibraryCategory" id="midiCategoryModern" value="modern" autocomplete="off">
+                  <label class="btn btn-outline-primary btn-sm" for="midiCategoryModern">現代曲</label>
+                  <input type="radio" class="btn-check" name="midiLibraryCategory" id="midiCategoryClassical" value="classical" autocomplete="off" checked>
+                  <label class="btn btn-outline-primary btn-sm" for="midiCategoryClassical">クラシック</label>
+                </div>
+              </div>
+              <div class="toolbar d-flex align-items-center gap-2 ms-auto">
+                <div class="small d-none d-md-block">提供: <a href="https://marmooo.github.io/free-midi/">Free MIDI</a></div>
+                <div id="libraryColumns" class="small"></div>
+              </div>
+            </div>
+            <div class="table-responsive text-nowrap">
+              <table id="libraryTable" class="table table-striped table-hover table-bordered table-sm align-middle w-100">
+                <thead><!-- drop-inline-css !-->
+                  <tr><th></th></tr>
+                  <tr><td></td></tr>
+                </thead>
+                <tbody>
+                  <tr><th></th></tr>
+                  <tr><td></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div id="libraryPagination" class="d-flex justify-content-center"></div>
+          </div>
+        </div>
+      </div>
+    </div><!-- /screenLibrary -->
+    <!-- SoundFont library (Bootstrap modal) -->
+    <div class="modal" id="soundFontLibraryModal" tabindex="-1" aria-labelledby="soundFontLibraryModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title fw-bold text-warning-emphasis" id="soundFontLibraryModalLabel">🎺 SoundFontライブラリ</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="閉じる"></button>
+          </div>
+          <div class="modal-body">
+            <form id="soundFontLibraryList" class="d-flex flex-column gap-1">読み込み中…</form>
+          </div>
+        </div>
+      </div>
+    </div><!-- /soundFontLibraryModal -->
+    <div class="drop-inline-css
+      btn-warning
+      btn bg-light-subtle p-1 form-range
+      form-check form-check-label
+      d-flex flex-column align-items-center small
+      modal-backdrop show gap-1
+      form-control form-control-sm is-invalid
+      pagination page-item page-link active
+      form-check form-check-label
+      form-select form-select-sm p-1 border border-secondary
+      list-group shadow-sm list-group-item py-1 px-2
+      badge bg-body-secondary text-body border fw-normal ms-2 text-decoration-none
+      d-none">
+      <input class="form-check-input" type="radio">
+    </div>
+    <template id="midi-instrument">
+      <select class="form-select form-select-sm">
+        <option>000 Acoustic Piano</option>
+        <option>001 Bright Piano</option>
+        <option>002 Electric Grand Piano</option>
+        <option>003 Honky-tonk Piano</option>
+        <option>004 Electric Piano</option>
+        <option>005 Electric Piano 2</option>
+        <option>006 Harpsichord</option>
+        <option>007 Clavi</option>
+        <option>008 Celesta</option>
+        <option>009 Glockenspiel</option>
+        <option>010 Music box</option>
+        <option>011 Vibraphone</option>
+        <option>012 Marimba</option>
+        <option>013 Xylophone</option>
+        <option>014 Tubular Bell</option>
+        <option>015 Dulcimer</option>
+        <option>016 Drawbar Organ</option>
+        <option>017 Percussive Organ</option>
+        <option>018 Rock Organ</option>
+        <option>019 Church organ</option>
+        <option>020 Reed organ</option>
+        <option>021 Accordion</option>
+        <option>022 Harmonica</option>
+        <option>023 Tango Accordion</option>
+        <option>024 Acoustic Guitar (nylon)</option>
+        <option>025 Acoustic Guitar (steel)</option>
+        <option>026 Electric Guitar (jazz)</option>
+        <option>027 Electric Guitar (clean)</option>
+        <option>028 Electric Guitar (muted)</option>
+        <option>029 Overdriven Guitar</option>
+        <option>030 Distortion Guitar</option>
+        <option>031 Guitar harmonics</option>
+        <option>032 Acoustic Bass</option>
+        <option>033 Electric Bass (finger)</option>
+        <option>034 Electric Bass (pick)</option>
+        <option>035 Fretless Bass</option>
+        <option>036 Slap Bass 1</option>
+        <option>037 Slap Bass 2</option>
+        <option>038 Synth Bass 1</option>
+        <option>039 Synth Bass 2</option>
+        <option>040 Violin</option>
+        <option>041 Viola</option>
+        <option>042 Cello</option>
+        <option>043 Double bass</option>
+        <option>044 Tremolo Strings</option>
+        <option>045 Pizzicato Strings</option>
+        <option>046 Orchestral Harp</option>
+        <option>047 Timpani</option>
+        <option>048 String Ensemble 1</option>
+        <option>049 String Ensemble 2</option>
+        <option>050 Synth Strings 1</option>
+        <option>051 Synth Strings 2</option>
+        <option>052 Voice Aahs</option>
+        <option>053 Voice Oohs</option>
+        <option>054 Synth Voice</option>
+        <option>055 Orchestra Hit</option>
+        <option>056 Trumpet</option>
+        <option>057 Trombone</option>
+        <option>058 Tuba</option>
+        <option>059 Muted Trumpet</option>
+        <option>060 French horn</option>
+        <option>061 Brass Section</option>
+        <option>062 Synth Brass 1</option>
+        <option>063 Synth Brass 2</option>
+        <option>064 Soprano Sax</option>
+        <option>065 Alto Sax</option>
+        <option>066 Tenor Sax</option>
+        <option>067 Baritone Sax</option>
+        <option>068 Oboe</option>
+        <option>069 English Horn</option>
+        <option>070 Bassoon</option>
+        <option>071 Clarinet</option>
+        <option>072 Piccolo</option>
+        <option>073 Flute</option>
+        <option>074 Recorder</option>
+        <option>075 Pan Flute</option>
+        <option>076 Blown Bottle</option>
+        <option>077 Shakuhachi</option>
+        <option>078 Whistle</option>
+        <option>079 Ocarina</option>
+        <option>080 Lead 1 (square)</option>
+        <option>081 Lead 2 (sawtooth)</option>
+        <option>082 Lead 3 (calliope)</option>
+        <option>083 Lead 4 (chiff)</option>
+        <option>084 Lead 5 (charang)</option>
+        <option>085 Lead 6 (voice)</option>
+        <option>086 Lead 7 (fifths)</option>
+        <option>087 Lead 8 (bass + lead)</option>
+        <option>088 Pad 1 (Fantasia)</option>
+        <option>089 Pad 2 (warm)</option>
+        <option>090 Pad 3 (polysynth)</option>
+        <option>091 Pad 4 (choir)</option>
+        <option>092 Pad 5 (bowed)</option>
+        <option>093 Pad 6 (metallic)</option>
+        <option>094 Pad 7 (halo)</option>
+        <option>095 Pad 8 (sweep)</option>
+        <option>096 FX 1 (rain)</option>
+        <option>097 FX 2 (soundtrack)</option>
+        <option>098 FX 3 (crystal)</option>
+        <option>099 FX 4 (atmosphere)</option>
+        <option>100 FX 5 (brightness)</option>
+        <option>101 FX 6 (goblins)</option>
+        <option>102 FX 7 (echoes)</option>
+        <option>103 FX 8 (sci-fi)</option>
+        <option>104 Sitar</option>
+        <option>105 Banjo</option>
+        <option>106 Shamisen</option>
+        <option>107 Koto</option>
+        <option>108 Kalimba</option>
+        <option>109 Bagpipe</option>
+        <option>110 Fiddle</option>
+        <option>111 Shanai</option>
+        <option>112 Tinkle Bell</option>
+        <option>113 Agogo</option>
+        <option>114 Steel Drums</option>
+        <option>115 Woodblock</option>
+        <option>116 Taiko Drum</option>
+        <option>117 Melodic Tom</option>
+        <option>118 Synth Drum</option>
+        <option>119 Reverse Cymbal</option>
+        <option>120 Guitar Fret Noise</option>
+        <option>121 Breath Noise</option>
+        <option>122 Seashore</option>
+        <option>123 Bird Tweet</option>
+        <option>124 Telephone Ring</option>
+        <option>125 Helicopter</option>
+        <option>126 Applause</option>
+        <option>127 Gunshot</option>
+      </select>
+    </template>
+    <div class="modal fade" id="gameModal" tabindex="-1" aria-labelledby="gameModalLabel" aria-hidden="true" data-bs-backdrop="static" data-bs-keyboard="false">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="gameModalLabel">ゲーム設定</h5>
+          </div>
+          <div class="modal-body">
+            <p class="mb-1">落ちてくるノーツで楽器を練習するアプリです。</p>
+            <p class="mb-3">入力方法を選んでください。</p>
+            <div class="row g-3">
+              <div class="col-md-4">
+                <div id="keysCard" class="input-mode-card position-relative border rounded-3 p-3 h-100">
+                  <label class="d-flex align-items-center gap-2 fs-5 fw-semibold stretched-link">
+                    <input class="visually-hidden" type="radio" name="inputMode" id="modeKeys" value="keys" checked>
+                    <svg class="bi" aria-hidden="true"><use href="/pianoroll-trainer/icons.svg#libre-piano"></use></svg>
+                    <span>画面の鍵盤</span>
+                  </label>
+                  <fieldset id="soundDetails" class="position-relative z-2 mt-2">
+                    <label class="form-check d-block"><input class="form-check-input" type="checkbox" id="keySound" checked>鍵盤の音</label>
+                    <div id="keyInstrumentContainer" class="pb-1"></div>
+                    <div id="songInstruments" class="small pb-1"></div>
+                    <div id="keyInstrumentStatus" class="small text-body-secondary"></div>
+                  </fieldset>
+                </div>
+              </div>
+              <div class="col-md-4">
+                <div id="micCard" class="input-mode-card position-relative border rounded-3 p-3 h-100">
+                  <label class="d-flex align-items-center gap-2 fs-5 fw-semibold stretched-link mb-1">
+                    <input class="visually-hidden" type="radio" name="inputMode" id="modeMic" value="mic">
+                    <svg class="bi" aria-hidden="true"><use href="/pianoroll-trainer/icons.svg#mic-fill"></use></svg>
+                    <span>マイク</span>
+                  </label>
+                  <div id="micStatus" class="small text-body-secondary mb-2"></div>
+                  <fieldset id="micDetails" class="position-relative z-2" disabled>
+                    <label class="d-block">マイク遅延補正 (<span id="micLatencyValue">150</span> ms):
+                      <input class="form-range" type="range" id="micLatency" min="0" max="300" step="1" value="150">
+                    </label>
+                    <label class="form-check d-block"><input class="form-check-input" type="checkbox" id="micLatencyAuto" checked>遅延を自動で補正</label>
+                  </fieldset>
+                </div>
+              </div>
+              <div class="col-md-4">
+                <div id="midiCard" class="input-mode-card position-relative border rounded-3 p-3 h-100">
+                  <label class="d-flex align-items-center gap-2 fs-5 fw-semibold stretched-link mb-1">
+                    <input class="visually-hidden" type="radio" name="inputMode" id="modeMidi" value="midi">
+                    <svg class="bi" aria-hidden="true"><use href="/pianoroll-trainer/icons.svg#piano"></use></svg>
+                    <span>MIDIキーボード</span>
+                  </label>
+                  <div id="midiStatus" class="small text-body-secondary"></div>
+                  <p class="small text-body-secondary mb-0 mt-2">MIDIキーボードを端末に接続してください。</p>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <div id="linkCard" class="input-mode-card position-relative border rounded-3 p-3 h-100">
+                  <label class="d-flex align-items-center gap-2 fs-5 fw-semibold stretched-link mb-1">
+                    <input class="visually-hidden" type="radio" name="inputMode" id="modeLink" value="link">
+                    <span>WebMidiLink</span>
+                  </label>
+                  <div><span id="linkStatus" class="badge text-bg-secondary"></span></div>
+                  <div class="position-relative z-2 mt-2">
+                    <p class="small text-body-secondary mb-1">楽器アプリで「MIDI出力」をONにしてください。</p>
+                    <div class="mb-1">
+                      <span class="small text-body-secondary me-2">開き方</span>
+                      <label class="form-check form-check-inline"><input class="form-check-input" type="radio" name="openMethodLink" value="popup" checked>ポップアップ</label>
+                      <label class="form-check form-check-inline"><input class="form-check-input" type="radio" name="openMethodLink" value="tab">タブ</label>
+                    </div>
+                    <div class="midi-keyboard-links d-flex flex-wrap gap-2">
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/doremi-piano/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/doremi-piano/favicon/favicon.svg" alt="" width="16" height="16">Doremi Piano</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/4x4pad/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/4x4pad/favicon/favicon.svg" alt="" width="16" height="16">4x4pad</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/celltone/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/celltone/favicon/favicon.svg" alt="" width="16" height="16">Celltone</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/isotone/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/isotone/favicon/favicon.svg" alt="" width="16" height="16">Isotone</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/hexatone/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/hexatone/favicon/favicon.svg" alt="" width="16" height="16">Hexatone</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/glisstone/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/glisstone/favicon/favicon.svg" alt="" width="16" height="16">Glisstone</a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="col-md-6">
+                <div id="webMidiCard" class="input-mode-card position-relative border rounded-3 p-3 h-100">
+                  <label class="d-flex align-items-center gap-2 fs-5 fw-semibold stretched-link mb-1">
+                    <input class="visually-hidden" type="radio" name="inputMode" id="modeWebMidi" value="webmidi">
+                    <span>Web MIDI</span>
+                  </label>
+                  <div id="webMidiStatus" class="small text-body-secondary"></div>
+                  <div class="position-relative z-2 mt-2">
+                    <p class="small text-body-secondary mb-1">楽器アプリで「MIDI出力」をONにし、仮想MIDIポートを設定してください。</p>
+                    <div class="mb-1">
+                      <span class="small text-body-secondary me-2">開き方</span>
+                      <label class="form-check form-check-inline"><input class="form-check-input" type="radio" name="openMethodWebMidi" value="popup" checked>ポップアップ</label>
+                      <label class="form-check form-check-inline"><input class="form-check-input" type="radio" name="openMethodWebMidi" value="tab">タブ</label>
+                    </div>
+                    <div class="midi-keyboard-links d-flex flex-wrap gap-2">
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/doremi-piano/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/doremi-piano/favicon/favicon.svg" alt="" width="16" height="16">Doremi Piano</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/4x4pad/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/4x4pad/favicon/favicon.svg" alt="" width="16" height="16">4x4pad</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/celltone/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/celltone/favicon/favicon.svg" alt="" width="16" height="16">Celltone</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/isotone/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/isotone/favicon/favicon.svg" alt="" width="16" height="16">Isotone</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/hexatone/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/hexatone/favicon/favicon.svg" alt="" width="16" height="16">Hexatone</a>
+                      <a class="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1" href="https://marmooo.github.io/glisstone/" target="_blank" rel="opener"><img class="favicon" src="https://marmooo.github.io/glisstone/favicon/favicon.svg" alt="" width="16" height="16">Glisstone</a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="d-flex align-items-center gap-2 mt-3">
+              <label for="scoreColor" class="mb-0">スコアの色</label>
+              <input class="form-control form-control-color" type="color" id="scoreColor" value="#000000" title="スコアの色">
+              <button type="button" class="btn btn-sm btn-outline-secondary" id="scoreColorReset" title="リセット" aria-label="リセット">
+                <svg class="bi" aria-hidden="true"><use href="/pianoroll-trainer/icons.svg#arrow-counterclockwise"></use></svg>
+              </button>
+            </div>
+            <div id="inputError" class="alert alert-danger mt-3 mb-0" role="alert" hidden>
+              <div class="d-flex align-items-center gap-2">
+                <svg class="bi flex-shrink-0" aria-hidden="true"><use href="/pianoroll-trainer/icons.svg#exclamation-triangle-fill"></use></svg>
+                <span id="inputErrorText"></span>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-primary" id="gameStart" disabled>OK</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="i18n" hidden data-record-start="⏺ 開始" data-record-stop="⏹ 停止" data-alert-no-media-recorder="このブラウザは MediaRecorder に対応していません。"
+      data-alert-aac-failed="AAC への変換に失敗しました。代わりに元の録画をダウンロードします。&#10;{error}"
+      data-alert-aac-needs-mp4="AAC (X 向け) には MediaRecorder の MP4 が必要ですが、このブラウザが対応しているのは {type} だけです。&#10;&#10;Chrome か Edge で試してください。"
+      data-record-converting="⏳ 変換中…"
+      data-sound-font-load-failed="SoundFont の一覧を読み込めませんでした。"
+      data-instrument-loading="読み込み中…"
+      data-instrument-ready="準備OK"
+      data-instrument-failed="音色の読み込みに失敗しました。"
+      data-midi-link-waiting="楽器アプリの接続待ち"
+      data-midi-link-connected="接続中"
+      data-midi-no-keyboard="MIDIキーボードが見つかりません。端末に接続してから、もう一度OKを押してください。"
+      data-midi-connected="接続中: {names}"
+      data-midi-no-device="MIDI入力機器が見つかりません。Web MIDI Keyboard のアプリで「MIDI出力」をONにし、仮想MIDIポート (Windows: loopMIDI、macOS: IACドライバ、Linux: Midi Through) を設定してください。"
+      data-midi-denied="MIDIの利用が許可されませんでした。"
+      data-midi-unsupported="このブラウザはMIDI入力に対応していません。"
+      data-mic-listening="聴取中…"
+      data-mic-unavailable="マイクを使用できません。"
+      data-mic-not-found="マイクが見つかりません。"
+      data-mic-denied="マイクの利用が許可されませんでした。"></div>
+    <script type="importmap">
+    {
+      "imports": {
+        "mediabunny": "https://cdn.jsdelivr.net/npm/mediabunny@1.56.0/+esm"
+      }
+    }
+    </script>
+    <script type="module" src="/pianoroll-trainer/index.js"></script>
+  </body>
+</html>

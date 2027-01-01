@@ -1,0 +1,9 @@
+{
+  "imports": {
+    "midi-file": "npm:midi-file@^1.2.4"
+  },
+  "tasks": {
+    "eval-pitch": "deno run --allow-read --allow-write --allow-run=fluidsynth scripts/eval-pitch.ts"
+  },
+  "nodeModulesDir": "none"
+}

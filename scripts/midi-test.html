@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MIDI テスト送信</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 1rem auto; padding: 0 1rem; line-height: 1.6; }
+    h1 { font-size: 1.2rem; }
+    select, button { font-size: 1rem; padding: .3rem .6rem; }
+    #keys { display: flex; margin: 1rem 0; touch-action: none; user-select: none; -webkit-user-select: none; }
+    .key { flex: 1; height: 8rem; border: 1px solid #888; border-radius: 0 0 4px 4px; background: #fff; color: #888; display: flex; align-items: flex-end; justify-content: center; font-size: .7rem; padding-bottom: .2rem; }
+    .key.black { background: #222; color: #ccc; flex: .7; height: 5rem; margin: 0 -.35rem; z-index: 1; }
+    .key.on { background: #ffd54f; color: #000; }
+    #log { font-family: monospace; font-size: .8rem; background: #f4f4f4; padding: .5rem; height: 8rem; overflow: auto; white-space: pre-wrap; }
+    code { background: #f4f4f4; padding: 0 .2rem; }
+  </style>
+</head>
+<body>
+  <h1>MIDI テスト送信</h1>
+  <p>
+    MIDIキーボードがなくても、仮想MIDIポートを通してゲーム側の「MIDIキーボード入力」を試すためのページです。
+    送った音は、同じポートを入力として開いているアプリ (ゲームのページ) に届きます。
+  </p>
+  <ol>
+    <li>
+      仮想MIDIポートを用意する:
+      Windows は loopMIDI、macOS は「Audio MIDI 設定」→ MIDI スタジオ → IAC ドライバ →「装置はオンライン」、
+      Linux は <code>sudo modprobe snd-virmidi</code>。
+    </li>
+    <li>このページで、その仮想ポートを出力に選ぶ。</li>
+    <li>ゲームのページ (別タブ) で「MIDIキーボード入力」をオンにして、曲を再生する。</li>
+    <li>ここで鍵盤を押す、または「スケール」「和音」を送る。</li>
+  </ol>
+
+  <p>
+    <label>出力: <select id="outputs"></select></label>
+    <button id="scale" type="button">スケール (ドレミファソラシド)</button>
+    <button id="chord" type="button">和音 (C-E-G)</button>
+  </p>
+  <div id="status"></div>
+  <div id="keys"></div>
+  <p>受信 (入力ポートから届いたもの。ポートがループバックしているかの確認用):</p>
+  <div id="log"></div>
+
+<script type="module">
+const statusEl = document.getElementById("status");
+const outputsEl = document.getElementById("outputs");
+const keysEl = document.getElementById("keys");
+const logEl = document.getElementById("log");
+const NOTES = [60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72]; // C4 - C5
+const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const keyEls = new Map();
+let access = null;
+
+function log(text) {
+  logEl.textContent += text + "\n";
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function output() {
+  return access ? access.outputs.get(outputsEl.value) : null;
+}
+
+function noteOn(note, velocity = 100) {
+  output()?.send([0x90, note, velocity]);
+  keyEls.get(note)?.classList.add("on");
+}
+
+function noteOff(note) {
+  output()?.send([0x80, note, 0]);
+  keyEls.get(note)?.classList.remove("on");
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function playScale() {
+  for (const note of [60, 62, 64, 65, 67, 69, 71, 72]) {
+    noteOn(note);
+    await sleep(350);
+    noteOff(note);
+    await sleep(80);
+  }
+}
+
+async function playChord() {
+  const chord = [60, 64, 67];
+  for (const note of chord) noteOn(note);
+  await sleep(800);
+  for (const note of chord) noteOff(note);
+}
+
+function buildKeys() {
+  for (const note of NOTES) {
+    const name = NAMES[note % 12];
+    const el = document.createElement("div");
+    el.className = "key" + (name.includes("#") ? " black" : "");
+    el.textContent = name + (Math.floor(note / 12) - 1);
+    el.addEventListener("pointerdown", (event) => {
+      el.setPointerCapture(event.pointerId);
+      noteOn(note);
+    });
+    for (const type of ["pointerup", "pointercancel"]) {
+      el.addEventListener(type, () => noteOff(note));
+    }
+    keysEl.appendChild(el);
+    keyEls.set(note, el);
+  }
+}
+
+function refresh() {
+  const previous = outputsEl.value;
+  outputsEl.replaceChildren();
+  for (const out of access.outputs.values()) {
+    const option = document.createElement("option");
+    option.value = out.id;
+    option.textContent = out.name;
+    outputsEl.appendChild(option);
+  }
+  if (previous) outputsEl.value = previous;
+  for (const input of access.inputs.values()) {
+    input.onmidimessage = (event) => {
+      log(`受信 ${input.name}: ${Array.from(event.data).join(" ")}`);
+    };
+  }
+  statusEl.textContent = access.outputs.size > 0
+    ? `出力 ${access.outputs.size} 個、入力 ${access.inputs.size} 個`
+    : "MIDI出力ポートが見つかりません。仮想MIDIポートを作ってから、ページを開き直してください。";
+}
+
+buildKeys();
+document.getElementById("scale").addEventListener("click", playScale);
+document.getElementById("chord").addEventListener("click", playChord);
+if (!navigator.requestMIDIAccess) {
+  statusEl.textContent = "このブラウザは Web MIDI に対応していません (Chrome / Edge などで開いてください)。";
+} else {
+  try {
+    access = await navigator.requestMIDIAccess();
+    access.onstatechange = refresh;
+    refresh();
+  } catch (err) {
+    console.error("MIDI access failed:", err);
+    statusEl.textContent = "MIDIの利用が許可されませんでした。";
+  }
+}
+</script>
+</body>
+</html>
