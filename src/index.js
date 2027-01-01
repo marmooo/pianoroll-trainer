@@ -91,6 +91,17 @@ function t(key) {
   return i18n.dataset[key];
 }
 
+// Bootstrap sets aria-hidden on the modal as it hides, which the browser
+// blocks (with a console warning) while focus is still inside it, e.g. on
+// the OK button just clicked. Drop the focus first, for every modal.
+for (const modalEl of document.querySelectorAll(".modal")) {
+  modalEl.addEventListener("hide.bs.modal", () => {
+    if (modalEl.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
+  });
+}
+
 // ---- Game settings (Bootstrap modal) ---------------------------------------
 // Opened as soon as the page is loaded: the player picks how to play (on-screen
 // keyboard, microphone or MIDI keyboard). It can not be closed without OK
