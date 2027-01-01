@@ -605,6 +605,7 @@ document.getElementById("startDelay").addEventListener("change", (event) => {
 function startRaf() {
   if (rafId !== null) return;
   function loop() {
+    watchSongPosition();
     worker.postMessage({ type: "tick", currentTime: visualSongTime(midy) });
     rafId = requestAnimationFrame(loop);
   }
@@ -762,6 +763,31 @@ function resetScoring() {
   game.score = 0;
 }
 
+// Seeking must not let the player farm score: any jump of the song
+// position resets the score and the scored notes. The "seeked" event
+// below covers seeking during playback, but a seek while paused (or
+// after the end) may not fire it until playback resumes, so the
+// position is also watched directly. Normal pause/resume keeps the
+// position, so it does not reset.
+let lastSongPosition = null; // last observed songTime()
+let lastSongWallTime = 0; // performance.now() at that observation
+
+function watchSongPosition() {
+  const t = songTime();
+  const now = performance.now() / 1000;
+  if (lastSongPosition !== null && game.state === "playing") {
+    // While playing, the song position advances at the tempo rate.
+    const expected = lastSongPosition +
+      (now - lastSongWallTime) * (midy.tempo || 1);
+    if (t < lastSongPosition - 0.05 || t > expected + 0.5) {
+      resetScoring();
+      updateGameUI();
+    }
+  }
+  lastSongPosition = t;
+  lastSongWallTime = now;
+}
+
 // Called by reloadNotes() with the notes sent to the visualizer (no drums).
 function buildScoreNotes(notes) {
   for (let i = 0; i < 128; i++) notesByPitch[i].length = 0;
@@ -862,16 +888,32 @@ midy.addEventListener("started", () => {
   updateGameUI();
 });
 midy.addEventListener("resumed", () => {
+  // Replaying after the end, or resuming at a different position than
+  // where it paused (seeked while paused), starts the score over.
+  // A plain pause/resume at the same position keeps it.
+  if (
+    game.state === "finished" ||
+    (lastSongPosition !== null &&
+      Math.abs(pausedVisualTime() - lastSongPosition) > 0.1)
+  ) {
+    resetScoring();
+  }
   game.state = "playing";
+  lastSongPosition = pausedVisualTime();
+  lastSongWallTime = performance.now() / 1000;
   updateGameUI();
 });
 midy.addEventListener("paused", () => {
   game.state = "paused";
+  lastSongPosition = pausedVisualTime();
+  lastSongWallTime = performance.now() / 1000;
   updateGameUI();
 });
 midy.addEventListener("seeked", () => {
-  // notes may be played again after seeking
+  // Seeking resets the score; notes may be scored again from zero.
   resetScoring();
+  lastSongPosition = songTime();
+  lastSongWallTime = performance.now() / 1000;
   updateGameUI();
 });
 midy.addEventListener("stopped", () => {
@@ -880,6 +922,8 @@ midy.addEventListener("stopped", () => {
 });
 midy.addEventListener("ended", () => {
   game.state = "finished";
+  lastSongPosition = songTime();
+  lastSongWallTime = performance.now() / 1000;
   updateGameUI();
 });
 
@@ -1898,8 +1942,18 @@ function startAutoPlay() {
     scoreNotes[autoNextNote].startTime < songTime()
   ) autoNextNote++;
   const wobble = (i) => (((i * 2654435761) % 1000) / 1000 - 0.4) * 0.06;
+  let lastAutoT = songTime();
   autoPlayTimer = setInterval(() => {
     const t = songTime();
+    if (t < lastAutoT - 0.1) {
+      // seeked back: press the notes from the new position again
+      autoNextNote = 0;
+      while (
+        autoNextNote < scoreNotes.length &&
+        scoreNotes[autoNextNote].startTime < t
+      ) autoNextNote++;
+    }
+    lastAutoT = t;
     while (
       autoNextNote < scoreNotes.length &&
       scoreNotes[autoNextNote].startTime + wobble(autoNextNote) <= t
