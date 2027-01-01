@@ -4,6 +4,12 @@ An app for practicing an instrument with falling notes. You can score with any
 of the **Screen keyboard**, **Microphone**, **MIDI keyboard**, **WebMidiLink**,
 or **Web MIDI** inputs.
 
+## Screenshots
+
+Game Settings ![Game Settings](screenshots/01.png)
+
+Gameplay Screen ![Gameplay Screen](screenshots/02.png)
+
 ## Build
 
 ```sh
