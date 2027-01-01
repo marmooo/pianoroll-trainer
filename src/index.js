@@ -119,7 +119,7 @@ function openInWindow(event) {
   const card = event.currentTarget.closest(".input-mode-card");
   const method = card?.querySelector('input[name^="openMethod"]:checked')
     ?.value;
-  const popup = window.open(
+  const popup = globalThis.open(
     event.currentTarget.href,
     "_blank",
     method === "tab" ? "" : "popup,width=1000,height=720",
@@ -530,7 +530,7 @@ const viz = mountVisualizer({
   getCurrentTime: () => visualSongTime(midy),
   onEnded: () => stopRaf(),
 });
-const { worker, dpr, mainCanvas, nudge } = viz;
+const { worker, dpr, mainCanvas } = viz;
 
 // Make the configuration panel draggable. The "Configuration" summary acts
 // as a drag handle (a tap on it opens / closes the panel) in addition to the
@@ -1215,10 +1215,10 @@ function announceMidiLink(message) {
   // only while no instrument window is sensing: otherwise a separately
   // opened instrument would show "connected" from this sensing while this
   // app takes its notes from the related window, never from that tab.
-  const host = window.opener && !window.opener.closed
-    ? window.opener
-    : window.parent !== window
-    ? window.parent
+  const host = globalThis.opener && !globalThis.opener.closed
+    ? globalThis.opener
+    : globalThis.parent !== globalThis
+    ? globalThis.parent
     : null;
   for (const win of new Set([midiLinkSource, host])) {
     if (win && !win.closed) win.postMessage(message, "*");
@@ -1261,10 +1261,10 @@ function onMidiLinkMessage(data, source) {
   updateMidiLinkStatus();
   onMidiMessage({ data: bytes });
 }
-window.addEventListener("message", (event) => {
+globalThis.addEventListener("message", (event) => {
   onMidiLinkMessage(event.data, event.source);
 });
-const midiLinkChannel = "BroadcastChannel" in window
+const midiLinkChannel = "BroadcastChannel" in globalThis
   ? new BroadcastChannel(WEB_MIDI_LINK_CHANNEL)
   : null;
 if (midiLinkChannel) {
