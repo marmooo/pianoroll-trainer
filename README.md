@@ -1,4 +1,4 @@
-# pianoroll-trainer
+# Pianoroll Trainer
 
 Practice instruments with falling notes. You can score with any of the **Screen keyboard**,
 **Microphone**, **MIDI keyboard**, **WebMidiLink**, or **Web MIDI** inputs.
